@@ -1,0 +1,25 @@
+# Operating System Files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# IDE / Editor Files
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Temporary & Log Files
+*.log
+*.tmp
+node_modules/
+scratch/
+images/extracted_plans/
+
+# Specific Invoice & Financial Documents (Never Commit)
+invoice*.pdf
+*invoice*.pdf
+invoices/
+invoice_zhooop_to_performance_partnr.pdf
