@@ -52,6 +52,18 @@ function initBrochureModal() {
   const modalSubtitle = document.getElementById('modalDynamicSubtitle');
   const successCloseBtn = document.getElementById('successCloseBtn');
 
+  const WORKVEU_API_URL = 'https://services.workveu.com/integration/web/api';
+  const WORKVEU_AUTH_KEY = 'c69c2e9b59f8732b8e795ff6abf7cbcb7e98c1514cc955282257390602f2c777';
+  const CONTEXT_LABELS = {
+    pricing: 'Price Sheet & Cost Breakdown',
+    floorplan: '2D & 3D Floor Plans',
+    sitevisit: 'VIP Private Site Visit',
+    brochure: 'Brochure & Township Details',
+    enquiry: 'General Enquiry'
+  };
+
+  let activeContext = 'enquiry';
+
   if (!modal) return;
 
   // Open modal triggers
@@ -64,6 +76,7 @@ function initBrochureModal() {
         sessionStorage.setItem('kalpataru_auto_modal_seen', 'true');
       } catch (err) {}
       const context = btn.getAttribute('data-context') || 'brochure';
+      activeContext = context;
       
       // Customize modal text based on button clicked
       if (context === 'pricing') {
@@ -89,7 +102,16 @@ function initBrochureModal() {
     document.body.style.overflow = 'hidden';
     modalFormContainer.style.display = 'block';
     successState.classList.remove('active');
-    modalForm.reset();
+    if (modalForm) {
+      modalForm.reset();
+      const errBox = modalForm.querySelector('.form-error-msg');
+      if (errBox) errBox.remove();
+      const btn = modalForm.querySelector('button[type="submit"]');
+      if (btn && btn.dataset.originalHtml) {
+        btn.disabled = false;
+        btn.innerHTML = btn.dataset.originalHtml;
+      }
+    }
   }
 
   function closeModal() {
@@ -184,8 +206,57 @@ function initBrochureModal() {
     });
   }
 
-  function handleFormLead(formEl, isInsideModal) {
+  function getTrackingSummary() {
+    const params = new URLSearchParams(window.location.search);
+    const keys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'gclid', 'fbclid'];
+    return keys
+      .map(k => (params.get(k) ? `${k}=${params.get(k)}` : ''))
+      .filter(Boolean)
+      .join(', ');
+  }
+
+  function showFormError(formEl, submitBtn, text) {
+    let errBox = formEl.querySelector('.form-error-msg');
+    if (!errBox) {
+      errBox = document.createElement('div');
+      errBox.className = 'form-error-msg';
+      errBox.style.cssText = 'background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;padding:10px 12px;font-size:0.84rem;margin-bottom:12px;text-align:center;';
+      submitBtn.parentNode.insertBefore(errBox, submitBtn);
+    }
+    errBox.textContent = text;
+  }
+
+  async function handleFormLead(formEl, isInsideModal) {
     const submitBtn = formEl.querySelector('button[type="submit"]');
+    if (!submitBtn.dataset.originalHtml) {
+      submitBtn.dataset.originalHtml = submitBtn.innerHTML;
+    }
+
+    const oldErr = formEl.querySelector('.form-error-msg');
+    if (oldErr) oldErr.remove();
+
+    const name = (formEl.querySelector('[name="modalName"], [name="name"]')?.value || '').trim();
+    const contactNo = (formEl.querySelector('[name="modalPhone"], [name="phone"]')?.value || '').trim();
+    const contactEmail = (formEl.querySelector('[name="modalEmail"], [name="email"]')?.value || '').trim();
+    const config = (formEl.querySelector('[name="modalConfig"], [name="config"]')?.value || '').trim();
+
+    const contextLabel = CONTEXT_LABELS[activeContext] || 'Website Enquiry';
+    const utmSummary = getTrackingSummary();
+    const messageParts = [
+      config ? `Configuration: ${config}` : '',
+      `Source: ${contextLabel}`,
+      utmSummary ? `UTM: ${utmSummary}` : '',
+      `Page: ${window.location.href}`
+    ].filter(Boolean);
+
+    const payload = {
+      name,
+      contact_no: contactNo,
+      contact_email: contactEmail,
+      message: messageParts.join(' | '),
+      query_form: config ? `${contextLabel} - ${config}` : contextLabel
+    };
+
     submitBtn.disabled = true;
     submitBtn.innerHTML = `
       <svg class="animate-spin" style="animation: spin 1s linear infinite; width:18px; height:18px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -194,7 +265,21 @@ function initBrochureModal() {
       Processing Your Request...
     `;
 
-    setTimeout(() => {
+    try {
+      const response = await fetch(WORKVEU_API_URL, {
+        method: 'POST',
+        headers: {
+          'Authorization': WORKVEU_AUTH_KEY,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload)
+      });
+
+      const resData = await response.json().catch(() => ({}));
+      if (!response.ok || resData.status === false || resData.success === false) {
+        throw new Error(resData.message || `Request failed (${response.status})`);
+      }
+
       try {
         if (typeof fbq === 'function') {
           fbq('track', 'Lead', {
@@ -211,24 +296,32 @@ function initBrochureModal() {
         if (window.dataLayer) {
           window.dataLayer.push({
             event: 'lead_form_submitted',
-            form_type: isInsideModal ? 'modal' : 'hero'
+            form_type: isInsideModal ? 'modal' : 'hero',
+            configuration: config
           });
         }
       } catch (err) {
         console.warn('Analytics tracking error:', err);
       }
 
-      if (isInsideModal) {
-        modalFormContainer.style.display = 'none';
-        successState.classList.add('active');
-      } else {
-        modalTitle.textContent = 'Request Received Successfully!';
-        modalSubtitle.textContent = 'Our relationship advisor will connect with you on WhatsApp shortly.';
-        modalFormContainer.style.display = 'none';
-        successState.classList.add('active');
-        openModal();
+      if (!isInsideModal) {
+        modal.classList.add('active');
+        document.body.style.overflow = 'hidden';
       }
-    }, 900);
+      modalFormContainer.style.display = 'none';
+      successState.classList.add('active');
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = submitBtn.dataset.originalHtml;
+    } catch (err) {
+      console.error('WorkVEU CRM submission error:', err);
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = submitBtn.dataset.originalHtml;
+      showFormError(
+        formEl,
+        submitBtn,
+        'Unable to submit right now. Please try again or call/WhatsApp our sales desk.'
+      );
+    }
   }
 }
 
